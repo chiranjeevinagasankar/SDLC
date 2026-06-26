@@ -1,35 +1,34 @@
 /**
  * src/lib/db.js
- * MySQL database layer using mysql2 with connection pooling.
+ * PostgreSQL database layer using pg with connection pooling.
  * All methods are async and return Promises.
  */
 
 import 'dotenv/config';
-import mysql from 'mysql2/promise';
+import pg from 'pg';
+
+const { Pool } = pg;
 
 // ──────────────────────────────────────────────
 // Connection Pool (singleton)
 // ──────────────────────────────────────────────
 function getPool() {
-  if (!global.mysqlPool) {
-    const connectionUri = process.env.MYSQL_URL || process.env.DATABASE_URL;
+  if (!global.pgPool) {
+    const connectionUri = process.env.DATABASE_URL || process.env.POSTGRES_URL;
     if (connectionUri) {
-      global.mysqlPool = mysql.createPool(connectionUri);
+      global.pgPool = new Pool({ connectionString: connectionUri, max: 10 });
     } else {
-      global.mysqlPool = mysql.createPool({
-        host:     process.env.DB_HOST     || process.env.MYSQLHOST     || 'localhost',
-        port:     parseInt(process.env.DB_PORT || process.env.MYSQLPORT || '3306'),
-        user:     process.env.DB_USER     || process.env.MYSQLUSER     || 'root',
-        password: process.env.DB_PASSWORD || process.env.MYSQLPASSWORD || 'root123',
-        database: process.env.DB_NAME     || process.env.MYSQLDATABASE || 'sdlc_maturity',
-        waitForConnections: true,
-        connectionLimit: 10,
-        queueLimit: 0,
-        charset: 'utf8mb4'
+      global.pgPool = new Pool({
+        host:     process.env.DB_HOST     || 'localhost',
+        port:     parseInt(process.env.DB_PORT || '5432'),
+        user:     process.env.DB_USER     || 'postgres',
+        password: process.env.DB_PASSWORD || 'postgres',
+        database: process.env.DB_NAME     || 'sdlc_maturity',
+        max: 10
       });
     }
   }
-  return global.mysqlPool;
+  return global.pgPool;
 }
 
 // ──────────────────────────────────────────────
@@ -44,27 +43,27 @@ async function ensureSchema() {
     const p = getPool();
 
     // Add name & gender to users if missing
-    const [nameCols] = await p.execute("SHOW COLUMNS FROM users LIKE 'name'");
+    const { rows: nameCols } = await p.query("SELECT column_name FROM information_schema.columns WHERE table_name='users' AND column_name='name'");
     if (nameCols.length === 0) {
       console.log('🛠️ Migration: adding name/gender to users...');
-      await p.execute("ALTER TABLE users ADD COLUMN name VARCHAR(255) DEFAULT NULL");
-      await p.execute("ALTER TABLE users ADD COLUMN gender VARCHAR(20) DEFAULT NULL");
+      await p.query("ALTER TABLE users ADD COLUMN name VARCHAR(255) DEFAULT NULL");
+      await p.query("ALTER TABLE users ADD COLUMN gender VARCHAR(20) DEFAULT NULL");
       console.log('✅ Migration complete.');
     }
 
     // Add overall_score to assessments if missing
-    const [scoreCols] = await p.execute("SHOW COLUMNS FROM assessments LIKE 'overall_score'");
+    const { rows: scoreCols } = await p.query("SELECT column_name FROM information_schema.columns WHERE table_name='assessments' AND column_name='overall_score'");
     if (scoreCols.length === 0) {
       console.log('🛠️ Migration: adding overall_score to assessments...');
-      await p.execute("ALTER TABLE assessments ADD COLUMN overall_score INT DEFAULT 0");
+      await p.query("ALTER TABLE assessments ADD COLUMN overall_score INT DEFAULT 0");
       console.log('✅ Migration complete.');
     }
 
     // Add api_endpoints to settings if missing
-    const [endpointCols] = await p.execute("SHOW COLUMNS FROM settings LIKE 'api_endpoints'");
+    const { rows: endpointCols } = await p.query("SELECT column_name FROM information_schema.columns WHERE table_name='settings' AND column_name='api_endpoints'");
     if (endpointCols.length === 0) {
       console.log('🛠️ Migration: adding api_endpoints to settings...');
-      await p.execute("ALTER TABLE settings ADD COLUMN api_endpoints JSON DEFAULT NULL");
+      await p.query("ALTER TABLE settings ADD COLUMN api_endpoints JSONB DEFAULT NULL");
       console.log('✅ Migration complete.');
     }
   } catch (err) {
@@ -78,11 +77,16 @@ async function ensureSchema() {
 // ──────────────────────────────────────────────
 async function query(sql, params = []) {
   const db = getPool();
-  const isMetaQuery = sql.includes('SHOW COLUMNS') || sql.includes('ALTER TABLE');
+  const isMetaQuery = sql.includes('information_schema') || sql.includes('ALTER TABLE');
   if (!migrationDone && !isMetaQuery) {
     await ensureSchema();
   }
-  const [rows] = await db.execute(sql, params);
+  
+  // Quick convert ? to $1, $2 for Postgres
+  let i = 1;
+  const pgSql = sql.replace(/\?/g, () => `$${i++}`);
+  
+  const { rows } = await db.query(pgSql, params);
   return rows;
 }
 
@@ -297,8 +301,7 @@ export async function saveQuestion(questionData) {
     );
     if (duplicate.length > 0) {
       const err = new Error('Duplicate entry for unique practice');
-      err.code = 'ER_DUP_ENTRY';
-      err.errno = 1062;
+      err.code = '23505'; // Postgres unique violation code
       throw err;
     }
   }
@@ -311,8 +314,9 @@ export async function saveQuestion(questionData) {
 }
 
 export async function deleteQuestion(id) {
-  const result = await query('DELETE FROM questions WHERE id = ?', [parseInt(id)]);
-  return result.affectedRows > 0;
+  const db = getPool();
+  const res = await db.query('DELETE FROM questions WHERE id = $1', [parseInt(id)]);
+  return res.rowCount > 0;
 }
 
 // ──────────────────────────────────────────────
@@ -347,15 +351,16 @@ export async function updateSettings(settingsData) {
   const apiKeys = JSON.stringify(merged.apiKeys || { openai: '', gemini: '', claude: '' });
   const apiEndpoints = JSON.stringify(merged.apiEndpoints || { openai: '', gemini: '', claude: '', ollama: '' });
 
+  // Postgres ON CONFLICT DO UPDATE
   await query(
     `INSERT INTO settings (id, active_ai_provider, api_keys, ollama_url, ollama_model, api_endpoints)
      VALUES (1, ?, ?, ?, ?, ?)
-     ON DUPLICATE KEY UPDATE
-       active_ai_provider = VALUES(active_ai_provider),
-       api_keys           = VALUES(api_keys),
-       ollama_url         = VALUES(ollama_url),
-       ollama_model       = VALUES(ollama_model),
-       api_endpoints      = VALUES(api_endpoints)`,
+     ON CONFLICT (id) DO UPDATE SET
+       active_ai_provider = EXCLUDED.active_ai_provider,
+       api_keys           = EXCLUDED.api_keys,
+       ollama_url         = EXCLUDED.ollama_url,
+       ollama_model       = EXCLUDED.ollama_model,
+       api_endpoints      = EXCLUDED.api_endpoints`,
     [merged.activeAIProvider || 'ollama', apiKeys,
      merged.ollamaUrl || 'http://localhost:11434', merged.ollamaModel || 'llama3',
      apiEndpoints]

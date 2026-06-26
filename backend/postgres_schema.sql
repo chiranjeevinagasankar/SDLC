@@ -2,8 +2,6 @@
 -- SDLC Maturity Assessment App - MySQL Schema
 -- ================================================
 
-CREATE DATABASE IF NOT EXISTS sdlc_maturity CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-USE sdlc_maturity;
 
 -- ------------------------------------------------
 -- Users Table
@@ -15,20 +13,20 @@ CREATE TABLE IF NOT EXISTS users (
   role VARCHAR(20) NOT NULL DEFAULT 'user',
   name VARCHAR(255) DEFAULT NULL,
   gender VARCHAR(20) DEFAULT NULL,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB;
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
 -- ------------------------------------------------
 -- Questions Table
 -- ------------------------------------------------
 CREATE TABLE IF NOT EXISTS questions (
-  id INT PRIMARY KEY AUTO_INCREMENT,
+  id SERIAL PRIMARY KEY,
   area VARCHAR(100) NOT NULL,
   sub_area VARCHAR(300) NOT NULL,
   practice VARCHAR(400) NOT NULL,
   type VARCHAR(50) NOT NULL DEFAULT 'extent',
   question_text TEXT NOT NULL
-) ENGINE=InnoDB;
+);
 
 -- ------------------------------------------------
 -- Assessments Table
@@ -38,15 +36,15 @@ CREATE TABLE IF NOT EXISTS assessments (
   user_id VARCHAR(50) NOT NULL,
   user_email VARCHAR(255),
   project_name VARCHAR(255) NOT NULL,
-  answers JSON,
-  scores JSON,
+  answers JSONB,
+  scores JSONB,
   overall_score INT DEFAULT 0,
-  remarks LONGTEXT,
+  remarks TEXT,
   remarks_provider VARCHAR(50),
-  feedback JSON,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-  updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
-) ENGINE=InnoDB;
+  feedback JSONB,
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP 
+);
 
 -- ------------------------------------------------
 -- Feedback Table
@@ -58,8 +56,8 @@ CREATE TABLE IF NOT EXISTS feedback (
   user_email VARCHAR(255),
   rating INT NOT NULL,
   comments TEXT,
-  created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-) ENGINE=InnoDB;
+  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
 
 -- ------------------------------------------------
 -- Settings Table (single-row config)
@@ -67,27 +65,27 @@ CREATE TABLE IF NOT EXISTS feedback (
 CREATE TABLE IF NOT EXISTS settings (
   id INT PRIMARY KEY DEFAULT 1,
   active_ai_provider VARCHAR(50) NOT NULL DEFAULT 'ollama',
-  api_keys JSON,
+  api_keys JSONB,
   ollama_url VARCHAR(255) DEFAULT 'http://localhost:11434',
   ollama_model VARCHAR(100) DEFAULT 'llama3',
-  api_endpoints JSON DEFAULT NULL
-) ENGINE=InnoDB;
+  api_endpoints JSONB DEFAULT NULL
+);
 
 -- ------------------------------------------------
 -- Seed: Default Admin User (password: admin123)
 -- ------------------------------------------------
-INSERT IGNORE INTO users (id, email, password, role)
+INSERT INTO users (id, email, password, role)
 VALUES (
   'admin_user',
   'admin@sdlc.com',
   '$2a$10$e3lC5nLrQEWCmu15W69ux./xMB45aDURPA3skiFXmcmmySIWCAD.G',
   'admin'
-);
+) ON CONFLICT (id) DO NOTHING;
 
 -- ------------------------------------------------
 -- Seed: Default Settings (Llama via Ollama)
 -- ------------------------------------------------
-INSERT IGNORE INTO settings (id, active_ai_provider, api_keys, ollama_url, ollama_model, api_endpoints)
+INSERT INTO settings (id, active_ai_provider, api_keys, ollama_url, ollama_model, api_endpoints)
 VALUES (
   1,
   'ollama',
@@ -95,12 +93,12 @@ VALUES (
   'http://localhost:11434',
   'llama3',
   '{"openai":"","gemini":"","claude":"","ollama":""}'
-);
+) ON CONFLICT (id) DO NOTHING;
 
 -- ------------------------------------------------
 -- Seed: Questions (25 default questions, 5 per section)
 -- ------------------------------------------------
-INSERT IGNORE INTO questions (id, area, sub_area, practice, type, question_text) VALUES
+INSERT INTO questions (id, area, sub_area, practice, type, question_text) VALUES
 (1,'Requirements','Product Discovery & Ideation','Idea generation & exploration','extent','To what extent does your team use AI for idea generation & exploration?'),
 (2,'Requirements','Product Discovery & Ideation','Problem discovery & framing','extent','To what extent does your team use AI for problem discovery & framing?'),
 (3,'Requirements','Requirement Engineering','Requirements elicitation and analysis','extent','To what extent does your team use AI for requirements elicitation and analysis?'),
@@ -220,4 +218,4 @@ INSERT IGNORE INTO questions (id, area, sub_area, practice, type, question_text)
 (117,'Deployment','Continuous Integration & Delivery','Pipeline Reliability Forecasting & Prevention','extent','To what extent does your team use AI for pipeline reliability forecasting & prevention?'),
 (118,'Deployment','Continuous Integration & Delivery','Release Risk Assessment & Controls','extent','To what extent does your team use AI for release risk assessment & controls?'),
 (119,'Deployment','Continuous Integration & Delivery','Release Rollback & Recovery Management','extent','To what extent does your team use AI for release rollback & recovery management?'),
-(120,'Deployment','Continuous Integration & Delivery','Release gating and approvals','extent','To what extent does your team use AI for release gating and approvals?');
+(120,'Deployment','Continuous Integration & Delivery','Release gating and approvals','extent','To what extent does your team use AI for release gating and approvals?') ON CONFLICT (id) DO NOTHING;
