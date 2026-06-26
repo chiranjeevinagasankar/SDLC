@@ -904,7 +904,12 @@ Strict Requirements:
   }
 });
 
-// Start listening
-app.listen(PORT, () => {
-  console.log(`🚀 Backend Express server running on port ${PORT}`);
-});
+// Start listening (only in local development, Vercel handles this automatically)
+if (process.env.NODE_ENV !== 'production') {
+  app.listen(PORT, () => {
+    console.log(`🚀 Backend Express server running on port ${PORT}`);
+  });
+}
+
+// Export the app for Vercel Serverless Functions
+export default app;
